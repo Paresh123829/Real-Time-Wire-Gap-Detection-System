@@ -1,0 +1,47 @@
+name: Deploy to Raspberry Pi
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, linux, arm64]
+
+    steps:
+      - name: Load Raspberry Pi App Directory
+        id: config
+        run: |
+          if [ -f /etc/wirevision/app_dir ]; then
+            APP_DIR=$(cat /etc/wirevision/app_dir)
+          else
+            APP_DIR="$HOME/Real-Time-Wire-Gap-Detection-System"
+          fi
+          echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
+
+      - name: Pull Latest Code from GitHub
+        run: |
+          cd "$APP_DIR"
+          git fetch origin main
+          git checkout main
+          git pull --ff-only origin main
+
+      - name: Update Python Dependencies
+        run: |
+          cd "$APP_DIR"
+          ./venv/bin/python -m pip install --upgrade pip
+          ./venv/bin/python -m pip install -r requirements.txt
+
+      - name: Run Automated Detection Tests
+        run: |
+          cd "$APP_DIR"
+          ./venv/bin/python tests/test_detection.py
+
+      - name: Restart WireVision Service
+        run: |
+          sudo systemctl restart wirevision.service
+          sleep 3
+          sudo systemctl is-active --quiet wirevision.service
+          echo "WireVision successfully deployed and running!"

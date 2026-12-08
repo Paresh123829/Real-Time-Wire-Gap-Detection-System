@@ -81,14 +81,31 @@ def detect_two_stage_roi(img, orientation='VERTICAL', trim_rails=True):
         
         # Smooth line density profile
         smoothed = cv2.GaussianBlur(energy_proj[:, None], (31, 1), 0).ravel()
-        thresh_val = np.mean(smoothed) + 0.25 * np.std(smoothed)
+        
+        # Use a higher threshold to isolate the DENSELY packed wire region
+        # 50th percentile ensures we pick up the high-energy wire bundle, not background
+        thresh_val = np.percentile(smoothed, 50) + 0.5 * np.std(smoothed)
         active_indices = np.where(smoothed > thresh_val)[0]
         
-        if len(active_indices) > 20:
-            x_min, x_max = active_indices[0], active_indices[-1]
-            # Aspect ratio & size validation
+        if len(active_indices) > 10:
+            # Find the LARGEST contiguous run of active indices (the wire bundle)
+            gap_tolerance = max(30, int(sw * 0.10))
+            runs = []
+            start = active_indices[0]
+            prev = active_indices[0]
+            for idx in active_indices[1:]:
+                if idx - prev > gap_tolerance:
+                    runs.append((start, prev))
+                    start = idx
+                prev = idx
+            runs.append((start, prev))
+            
+            # Select the longest contiguous run
+            longest = max(runs, key=lambda r: r[1] - r[0])
+            x_min, x_max = longest
             bundle_w = x_max - x_min
-            if bundle_w > (sw * 0.40):
+            
+            if bundle_w > (sw * 0.15):  # Wire bundle must be at least 15% of stage-1 width
                 margin = int(bundle_w * 0.02)
                 x_start = max(0, x_min - margin)
                 x_end = min(sw, x_max + margin)
@@ -96,25 +113,41 @@ def detect_two_stage_roi(img, orientation='VERTICAL', trim_rails=True):
                 tight_w = x_end - x_start
                 return (tight_x, by, tight_w, bh)
 
+
     else: # HORIZONTAL
         # Wires run X (horizontal). Measurement axis is Y (vertical).
         grad = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
         energy_proj = np.mean(np.abs(grad), axis=1) # 1D profile along Y
         
         smoothed = cv2.GaussianBlur(energy_proj[:, None], (31, 1), 0).ravel()
-        thresh_val = np.mean(smoothed) + 0.25 * np.std(smoothed)
+        thresh_val = np.percentile(smoothed, 50) + 0.5 * np.std(smoothed)
         active_indices = np.where(smoothed > thresh_val)[0]
         
-        if len(active_indices) > 20:
-            y_min, y_max = active_indices[0], active_indices[-1]
+        if len(active_indices) > 10:
+            # Find the LARGEST contiguous run
+            gap_tolerance = max(30, int(sh * 0.10))
+            runs = []
+            start = active_indices[0]
+            prev = active_indices[0]
+            for idx in active_indices[1:]:
+                if idx - prev > gap_tolerance:
+                    runs.append((start, prev))
+                    start = idx
+                prev = idx
+            runs.append((start, prev))
+            
+            longest = max(runs, key=lambda r: r[1] - r[0])
+            y_min, y_max = longest
             bundle_h = y_max - y_min
-            if bundle_h > (sh * 0.40):
+            
+            if bundle_h > (sh * 0.15):
                 margin = int(bundle_h * 0.02)
                 y_start = max(0, y_min - margin)
                 y_end = min(sh, y_max + margin)
                 tight_y = by + y_start
                 tight_h = y_end - y_start
                 return (bx, tight_y, bw, tight_h)
+
 
     # Fallback to Stage 1 ROI if Stage 2 energy validation is inconclusive
     return (bx, by, bw, bh)

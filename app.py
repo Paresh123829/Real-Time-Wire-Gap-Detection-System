@@ -1,8 +1,13 @@
 import sys, os
+import io
+import csv
 import time
 import cv2
 import numpy as np
-import pandas as pd
+try:
+    import pandas as pd
+except Exception:
+    pd = None
 import streamlit as st
 
 # Add project root to sys.path
@@ -406,8 +411,13 @@ with tab1:
 
     if abnormal_count > 0:
         st.error(f"### 🚨 Flagged Abnormal Wire Pairs ({abnormal_count})")
-        ab_df = pd.DataFrame(gap_eval['abnormal_pairs'])
-        st.table(ab_df[['pair_id', 'pos1_px', 'pos2_px', 'pitch_display', 'physical_gap_display']])
+        ab_cols = ['pair_id', 'pos1_px', 'pos2_px', 'pitch_display', 'physical_gap_display']
+        if pd is not None:
+            ab_df = pd.DataFrame(gap_eval['abnormal_pairs'])
+            st.table(ab_df[ab_cols])
+        else:
+            table_data = [{k: row.get(k, '') for k in ab_cols} for row in gap_eval['abnormal_pairs']]
+            st.table(table_data)
 
 # === TAB 2: PIPELINE INSPECTION & DEBUG ===
 with tab2:
@@ -456,13 +466,21 @@ with tab3:
     st.subheader("Complete Adjacent Wire Gap & Pitch Measurement Log")
     
     if len(gap_eval['pairs_data']) > 0:
-        df_gaps = pd.DataFrame(gap_eval['pairs_data'])
+        gap_cols = ['pair_id', 'pos1_px', 'pos2_px', 'pitch_px', 'pitch_display', 'physical_gap_display', 'relative_dev_pct', 'threshold_display', 'status']
+        if pd is not None:
+            df_gaps = pd.DataFrame(gap_eval['pairs_data'])
+            st_dataframe_compat(df_gaps[gap_cols])
+            csv_bytes = df_gaps.to_csv(index=False).encode('utf-8')
+        else:
+            table_data = [{k: row.get(k, '') for k in gap_cols} for row in gap_eval['pairs_data']]
+            st_dataframe_compat(table_data)
+            csv_buf = io.StringIO()
+            writer = csv.DictWriter(csv_buf, fieldnames=gap_cols)
+            writer.writeheader()
+            for r_item in table_data:
+                writer.writerow(r_item)
+            csv_bytes = csv_buf.getvalue().encode('utf-8')
         
-        st_dataframe_compat(
-            df_gaps[['pair_id', 'pos1_px', 'pos2_px', 'pitch_px', 'pitch_display', 'physical_gap_display', 'relative_dev_pct', 'threshold_display', 'status']]
-        )
-        
-        csv_bytes = df_gaps.to_csv(index=False).encode('utf-8')
         st.download_button(
             label="📥 Download Measurement Log (CSV)",
             data=csv_bytes,

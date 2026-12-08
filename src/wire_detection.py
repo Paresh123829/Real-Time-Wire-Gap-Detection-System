@@ -1,7 +1,74 @@
 import sys, os
 import cv2
 import numpy as np
-import scipy.signal as signal
+
+# Resilient find_peaks fallback for systems where Application Control blocks scipy C-extensions (_superlu)
+try:
+    import scipy.signal as signal
+    find_peaks = signal.find_peaks
+except Exception:
+    def find_peaks(x, prominence=None, distance=None):
+        x = np.asarray(x, dtype=np.float32)
+        n = len(x)
+        if n < 3:
+            return np.array([], dtype=int), {'prominences': np.array([])}
+
+        peak_candidates = []
+        for i in range(1, n - 1):
+            if x[i] > x[i-1] and x[i] >= x[i+1]:
+                peak_candidates.append(i)
+                
+        if not peak_candidates:
+            return np.array([], dtype=int), {'prominences': np.array([])}
+
+        valid_peaks = []
+        prominences = []
+        for p in peak_candidates:
+            val = x[p]
+            left_min = val
+            for j in range(p - 1, -1, -1):
+                if x[j] > val:
+                    break
+                if x[j] < left_min:
+                    left_min = x[j]
+            right_min = val
+            for j in range(p + 1, n):
+                if x[j] > val:
+                    break
+                if x[j] < right_min:
+                    right_min = x[j]
+            base = max(left_min, right_min)
+            prom = val - base
+            if prominence is not None and prom < prominence:
+                continue
+            valid_peaks.append(p)
+            prominences.append(prom)
+
+        if not valid_peaks:
+            return np.array([], dtype=int), {'prominences': np.array([])}
+
+        valid_peaks = np.array(valid_peaks, dtype=int)
+        prominences = np.array(prominences, dtype=np.float32)
+
+        if distance is not None and distance > 1 and len(valid_peaks) > 1:
+            sort_order = np.argsort(prominences)[::-1]
+            keep = np.ones(len(valid_peaks), dtype=bool)
+            for i in range(len(valid_peaks)):
+                idx_i = sort_order[i]
+                if not keep[idx_i]:
+                    continue
+                pos_i = valid_peaks[idx_i]
+                for j in range(i + 1, len(valid_peaks)):
+                    idx_j = sort_order[j]
+                    if keep[idx_j] and abs(valid_peaks[idx_j] - pos_i) < distance:
+                        keep[idx_j] = False
+            valid_peaks = valid_peaks[keep]
+            prominences = prominences[keep]
+            pos_order = np.argsort(valid_peaks)
+            valid_peaks = valid_peaks[pos_order]
+            prominences = prominences[pos_order]
+
+        return valid_peaks, {'prominences': prominences}
 
 root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if root_dir not in sys.path:
@@ -109,7 +176,7 @@ def estimate_coarse_pitch(profile, detection_mode='valleys'):
     p_std = float(np.std(target))
     prom = max(0.2, p_std * 0.08)
 
-    raw_peaks, _ = signal.find_peaks(target, prominence=prom, distance=4)
+    raw_peaks, _ = find_peaks(target, prominence=prom, distance=4)
     if len(raw_peaks) > 1:
         pitches = np.diff(raw_peaks)
         med_p = float(np.median(pitches))
@@ -196,7 +263,7 @@ def detect_wire_positions(
     profile_std = float(np.std(target_signal))
     prominence = manual_prominence if manual_prominence is not None else max(0.2, profile_std * 0.08)
 
-    raw_peaks, props = signal.find_peaks(
+    raw_peaks, props = find_peaks(
         target_signal,
         prominence=prominence,
         distance=max(2, min_distance // 2)
@@ -236,7 +303,7 @@ def detect_wire_positions(
     candidates = sorted(candidates, key=lambda c: c['pos'])
     
     # 5. Physical-Wire Level Candidate Deduplication
-    wire_envelope_px = max(3, int(round(estimated_pitch * 0.42)))
+    wire_envelope_px = max(3, int(round(estimated_pitch * 0.65)))
     final_wire_centers = []
     i = 0
     while i < len(candidates):
